@@ -164,7 +164,6 @@ map $http_upgrade $connection_upgrade {
 # Default server: rejects requests for host names not configured below
 server {
     listen 443 ssl default_server;
-    # ssl_reject_handshake requires Nginx 1.19.4 or later
     ssl_reject_handshake on;
     return 444;
 }
@@ -230,15 +229,13 @@ server {
     SSLCertificateKeyFile /etc/ssl/example.key
 
     ProxyPreserveHost On
-    # upgrade=websocket requires Apache 2.4.47 or later
     ProxyPass        / http://127.0.0.1:8080/ upgrade=websocket
     ProxyPassReverse / http://127.0.0.1:8080/
 
-    # Pass the configured host name to XP, without a client-supplied port
+    # Pass the configured host name to XP
     RequestHeader set Host "www.example.com"
 
-    # Remove client-supplied forwarded headers.
-    # mod_proxy_http adds X-Forwarded-For, X-Forwarded-Host and X-Forwarded-Server.
+    # Remove client-supplied forwarded headers
     RequestHeader unset Forwarded
     RequestHeader unset X-Forwarded-For
     RequestHeader unset X-Forwarded-Host
