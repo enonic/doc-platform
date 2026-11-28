@@ -110,7 +110,7 @@ The reverse proxy closest to XP must:
 * Remove `X-Proxied-Https`, `Proxy-auth-cert` and `Proxy-ssl-id` from incoming requests in either case.
 * Forward requests only for the host names it is configured to serve, and reject requests for other host names in a default server.
 
-NOTE: With default settings, Apache `mod_proxy_http` and the Nginx variable `$proxy_add_x_forwarded_for` append to client-supplied values, and neither server removes the `Forwarded` header. Apache `mod_proxy_http` also passes on a port from the `Host` header, and removes the request headers a client names in its `Connection` header, including headers set by the proxy configuration. The examples in <<minimal_single_node_setup, Minimal single-node setup>> include the required directives.
+NOTE: With default settings, Apache `mod_proxy_http` and the Nginx variable `$proxy_add_x_forwarded_for` append to client-supplied values, and neither server removes the `Forwarded` header. Apache `mod_proxy_http` also passes on a port from the `Host` header. The examples in <<minimal_single_node_setup, Minimal single-node setup>> include the required directives.
 
 In addition, restrict access to the XP web port to the reverse proxy. If the proxy runs on the same host, bind the port to the loopback address (`http.web.host` in the <<../config/system#jetty, Jetty configuration>>). Otherwise, use a firewall or network rule that admits only the proxy; binding to an internal interface does not prevent other hosts on that network from connecting. Do not route the management (`4848`) and monitoring (`2609`) ports through the proxy; forwarded headers are processed on these ports as well.
 
@@ -206,9 +206,11 @@ server {
 }
 ----
 
-.Apache HTTP Server (mod_proxy, mod_ssl, mod_headers, mod_setenvif)
+.Apache HTTP Server (mod_proxy, mod_ssl, mod_headers)
 [source,apache]
 ----
+
+NOTE: Apache `mod_proxy_http` removes the request headers that a client names in its `Connection` header, including `X-Forwarded-Proto` and `X-Forwarded-Port` as set above. XP then sees that request with scheme `http` and port `80`. The host and the client address are not affected. The example does not handle this case.
 # Default virtual host: rejects requests for host names not served by another virtual host
 <VirtualHost *:443>
     ServerName default.invalid
@@ -248,14 +250,6 @@ server {
     RequestHeader unset Proxy-ssl-id
     RequestHeader set X-Forwarded-Proto "https"
     RequestHeader set X-Forwarded-Port  "443"
-
-    # mod_proxy_http removes the headers a client names in Connection, including those set above.
-    # Reduce Connection to one of its standard options: keep-alive, close or Upgrade.
-    SetEnvIfNoCase Connection "(^|[ ,])keep-alive([ ,]|$)" connection_option=keep-alive
-    SetEnvIfNoCase Connection "(^|[ ,])close([ ,]|$)"      connection_option=close
-    SetEnvIfNoCase Connection "(^|[ ,])upgrade([ ,]|$)"    connection_option=Upgrade
-    RequestHeader set   Connection "%{connection_option}e" env=connection_option
-    RequestHeader unset Connection env=!connection_option
 </VirtualHost>
 
 # Redirect HTTP to HTTPS
