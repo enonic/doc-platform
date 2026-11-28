@@ -209,8 +209,6 @@ server {
 .Apache HTTP Server (mod_proxy, mod_ssl, mod_headers)
 [source,apache]
 ----
-
-NOTE: Apache `mod_proxy_http` removes the request headers that a client names in its `Connection` header, including `X-Forwarded-Proto` and `X-Forwarded-Port` as set above. XP then sees that request with scheme `http` and port `80`. The host and the client address are not affected. The example does not handle this case.
 # Default virtual host: rejects requests for host names not served by another virtual host
 <VirtualHost *:443>
     ServerName default.invalid
