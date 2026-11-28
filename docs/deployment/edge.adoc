@@ -90,7 +90,7 @@ XP evaluates the following request headers:
 
 |`X-Proxied-Https`
 |Scheme, port, secure flag
-|`on` selects `https` and port `443`, `off` selects `http` and port `80`, where no other header sets the scheme or the port. The value also marks the request as secure or not secure, independently of the other headers. Any other value is rejected with status `400`.
+|`on` or `true` selects `https` and port `443`, `off` or `false` selects `http` and port `80`, where no other header sets the scheme or the port. The value also marks the request as secure or not secure, independently of the other headers. Any other value is rejected with status `400`.
 
 |`Proxy-auth-cert`, `Proxy-ssl-id`
 |Secure flag
@@ -206,7 +206,7 @@ server {
 }
 ----
 
-.Apache HTTP Server (mod_proxy, mod_ssl, mod_headers)
+.Apache HTTP Server (mod_proxy, mod_ssl, mod_headers, mod_setenvif)
 [source,apache]
 ----
 # Default virtual host: rejects requests for host names not served by another virtual host
@@ -250,9 +250,12 @@ server {
     RequestHeader set X-Forwarded-Port  "443"
 
     # mod_proxy_http removes the headers a client names in Connection, including those set above.
-    # Keep Connection for WebSocket upgrades only.
-    RequestHeader set   Connection "Upgrade" "expr=-n %{HTTP:Upgrade}"
-    RequestHeader unset Connection "expr=-z %{HTTP:Upgrade}"
+    # Reduce Connection to one of its standard options: keep-alive, close or Upgrade.
+    SetEnvIfNoCase Connection "(^|[ ,])keep-alive([ ,]|$)" connection_option=keep-alive
+    SetEnvIfNoCase Connection "(^|[ ,])close([ ,]|$)"      connection_option=close
+    SetEnvIfNoCase Connection "(^|[ ,])upgrade([ ,]|$)"    connection_option=Upgrade
+    RequestHeader set   Connection "%{connection_option}e" env=connection_option
+    RequestHeader unset Connection env=!connection_option
 </VirtualHost>
 
 # Redirect HTTP to HTTPS
