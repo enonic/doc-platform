@@ -33,13 +33,13 @@ TLS termination:: Terminate HTTPS at the edge and forward requests to XP over HT
 
 Request filtering and limits:: Enforce request size limits, time-outs, rate limiting, and basic protection against malformed or malicious requests before they reach XP.
 
-Restricting endpoints:: Ensure that only intended endpoints are publicly reachable. The management and monitoring endpoints (port `2609` by default) must *never* be exposed to the Internet — restrict them to your internal network.
+Restricting endpoints:: Ensure that only intended endpoints are publicly reachable. The management and monitoring endpoints (ports `4848` and `2609` by default) must *never* be exposed to the Internet — restrict them to your internal network.
 
 Compression and connection handling:: Offload gzip/Brotli compression and keep-alive handling from the application nodes.
 
 === Forwarded headers
 
-When XP is behind a proxy, it must be told about the *original* request so that generated URLs, redirects, and security decisions use the public host and scheme rather than the internal ones. Configure your proxy to forward the standard headers:
+When XP is behind a proxy, it must be told about the *original* request so that generated URLs, redirects, and security decisions use the public host and scheme rather than the internal ones. Configure your proxy to send the standard headers:
 
 [source,properties]
 ----
@@ -51,7 +51,94 @@ X-Forwarded-Port   # original port
 
 Without these, XP may generate `http://` links, incorrect host names, or apply the wrong virtual host.
 
-XP processes these headers through Jetty's built-in `ForwardedRequestCustomizer`, which is always enabled — there is no XP-side configuration to set up, you only need to ensure your proxy sends the headers. As an alternative to the `X-Forwarded-*` set, the standardized https://datatracker.ietf.org/doc/html/rfc7239[RFC 7239] `Forwarded` header is also supported.
+XP processes these headers through Jetty's built-in `ForwardedRequestCustomizer`, which is always enabled — there is no XP-side configuration to set up. As an alternative to the `X-Forwarded-*` set, the standardized https://datatracker.ietf.org/doc/html/rfc7239[RFC 7239] `Forwarded` header is also supported.
+
+WARNING: XP does not verify the origin of forwarded headers. They are applied to every request, on all ports, regardless of the sender. The reverse proxy must overwrite or remove them on every request it forwards. If client-supplied values reach XP, the client determines the host, scheme, port and client address used for the request, and with them the <<../config/vhosts#virtual-hosts, virtual host>> mapping that serves it.
+
+[#forwarded-header-processing]
+==== Header processing
+
+XP evaluates the following request headers:
+
+[cols="2,2,5", options="header"]
+|===
+|Header |Sets |Evaluation
+
+|`Forwarded`
+|Host, scheme, client address
+|The `host`, `proto` and `for` parameters are evaluated independently. For each, the first occurrence in the header is used and takes precedence over the corresponding `X-Forwarded-*` header. A parameter that is not present is taken from the other headers.
+
+|`X-Forwarded-Host`
+|Host, port
+|First value of a comma-separated list. A port in the value takes precedence over `X-Forwarded-Port`.
+
+|`X-Forwarded-Proto`
+|Scheme
+|First value of a comma-separated list.
+
+|`X-Forwarded-Port`
+|Port
+|First value of a comma-separated list.
+
+|`X-Forwarded-For`
+|Client address
+|First value of a comma-separated list. Returned as `request.remoteAddress`.
+
+|`X-Forwarded-Server`
+|Host
+|Used only if no other header sets the host.
+
+|`X-Proxied-Https`
+|Scheme, port, secure flag
+|`on` or `true` selects `https` and port `443`, `off` or `false` selects `http` and port `80`, where no other header sets the scheme or the port. The value also marks the request as secure or not secure, independently of the other headers. Any other value is rejected with status `400`.
+
+|`Proxy-auth-cert`, `Proxy-ssl-id`
+|Secure flag
+|Read as the TLS cipher suite and TLS session ID of the original connection. If present, the request is marked as secure.
+|===
+
+Because the first value of a list is used, a value appended by the proxy does not override a value supplied by the client.
+
+[#proxy-requirements]
+==== Proxy requirements
+
+The reverse proxy closest to XP must:
+
+* Set `X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-Port`, overwriting any values supplied by the client. The host must not carry a port supplied by the client.
+* Set `X-Forwarded-For` to a single value: the client address as determined by the proxy.
+* Remove `Forwarded` and `X-Forwarded-Server` from incoming requests. Alternatively, set `Forwarded` and remove all `X-Forwarded-*` headers.
+* Remove `X-Proxied-Https`, `Proxy-auth-cert` and `Proxy-ssl-id` from incoming requests in either case.
+* Forward requests only for the host names it is configured to serve, and reject requests for other host names in a default server.
+
+NOTE: With default settings, Apache `mod_proxy_http` and the Nginx variable `$proxy_add_x_forwarded_for` append to client-supplied values, and neither server removes the `Forwarded` header. Apache `mod_proxy_http` also passes on a port from the `Host` header. The examples in <<minimal_single-node_setup, Minimal single-node setup>> include the required directives.
+
+In addition, restrict access to the XP web port to the reverse proxy. If the proxy runs on the same host, bind the port to the loopback address (`http.web.host` in the <<../config/system#jetty, Jetty configuration>>). Otherwise, use a firewall or network rule that admits only the proxy; binding to an internal interface does not prevent other hosts on that network from connecting. Do not route the management (`4848`) and monitoring (`2609`) ports through the proxy; forwarded headers are processed on these ports as well.
+
+[#client-address]
+==== Client address
+
+`request.remoteAddress` returns the first value of `X-Forwarded-For`. When the proxy sets a single value as required above, XP reports the same client address as the proxy access log.
+
+If a CDN or load balancer is placed in front of the reverse proxy, the address connecting to the proxy is that of the CDN or load balancer. Configure the proxy to resolve the client address from the `X-Forwarded-For` values added by that layer, and restrict this to the addresses of the layer. The proxy then sends the resolved address to XP.
+
+.Nginx (ngx_http_realip_module), in the `http {}` or `server {}` context
+[source,nginx]
+----
+# Addresses of the CDN or load balancer
+set_real_ip_from  203.0.113.0/24;
+real_ip_header    X-Forwarded-For;
+real_ip_recursive on;
+----
+
+.Apache HTTP Server (mod_remoteip), in the server configuration
+[source,apache]
+----
+# Addresses of the CDN or load balancer
+RemoteIPTrustedProxy 203.0.113.0/24
+RemoteIPHeader X-Forwarded-For
+----
+
+NOTE: The client address is intended for logging and statistics. Do not use it as the only means of access control, in particular when it is reported by infrastructure shared with other parties, such as a CDN.
 
 === Virtual hosts
 
@@ -59,7 +146,7 @@ Which public domains and paths are routed to which parts of XP (Sites, Admin, We
 
 === Minimal single-node setup
 
-For a single XP node, a minimal reverse proxy only needs to terminate TLS and forward requests to the XP web endpoint with the forwarded headers set. The examples below proxy `https://www.example.com` to an XP node listening on `127.0.0.1:8080` and redirect HTTP to HTTPS.
+For a single XP node, a minimal reverse proxy only needs to terminate TLS and forward requests to the XP web endpoint with the forwarded headers set as described in <<proxy-requirements, Proxy requirements>>. The examples below proxy `https://www.example.com` to an XP node listening on `127.0.0.1:8080` and redirect HTTP to HTTPS.
 
 IMPORTANT: The reverse proxy must allow WebSocket connections to be upgraded and passed through to XP. Content Studio (live edit and collaboration), the portal live-edit channel, and applications using `lib-websocket` all depend on WebSockets. The examples below include the required upgrade handling.
 
@@ -74,6 +161,13 @@ map $http_upgrade $connection_upgrade {
     ''      close;
 }
 
+# Default server: rejects requests for host names not configured below
+server {
+    listen 443 ssl default_server;
+    ssl_reject_handshake on;
+    return 444;
+}
+
 server {
     listen 443 ssl;
     server_name www.example.com;
@@ -83,11 +177,18 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:8080;
-        proxy_set_header Host              $host;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Host  $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Port  $server_port;
+        proxy_set_header Host               $host;
+
+        # Overwrite forwarded headers and remove those not set by this proxy
+        proxy_set_header X-Forwarded-For    $remote_addr;
+        proxy_set_header X-Forwarded-Host   $host;
+        proxy_set_header X-Forwarded-Proto  $scheme;
+        proxy_set_header X-Forwarded-Port   $server_port;
+        proxy_set_header Forwarded          "";
+        proxy_set_header X-Forwarded-Server "";
+        proxy_set_header X-Proxied-Https    "";
+        proxy_set_header Proxy-auth-cert    "";
+        proxy_set_header Proxy-ssl-id       "";
 
         # WebSocket support (Content Studio, live edit, lib-websocket)
         proxy_http_version 1.1;
@@ -107,6 +208,19 @@ server {
 .Apache HTTP Server (mod_proxy, mod_ssl, mod_headers)
 [source,apache]
 ----
+# Default virtual host: rejects requests for host names not served by another virtual host
+<VirtualHost *:443>
+    ServerName default.invalid
+
+    SSLEngine on
+    SSLCertificateFile    /etc/ssl/example.crt
+    SSLCertificateKeyFile /etc/ssl/example.key
+
+    <Location "/">
+        Require all denied
+    </Location>
+</VirtualHost>
+
 <VirtualHost *:443>
     ServerName www.example.com
 
@@ -115,11 +229,20 @@ server {
     SSLCertificateKeyFile /etc/ssl/example.key
 
     ProxyPreserveHost On
-    # upgrade=websocket requires Apache 2.4.47 or later
     ProxyPass        / http://127.0.0.1:8080/ upgrade=websocket
     ProxyPassReverse / http://127.0.0.1:8080/
 
-    # mod_proxy_http sets X-Forwarded-For and X-Forwarded-Host automatically
+    # Pass the configured host name to XP
+    RequestHeader set Host "www.example.com"
+
+    # Remove client-supplied forwarded headers
+    RequestHeader unset Forwarded
+    RequestHeader unset X-Forwarded-For
+    RequestHeader unset X-Forwarded-Host
+    RequestHeader unset X-Forwarded-Server
+    RequestHeader unset X-Proxied-Https
+    RequestHeader unset Proxy-auth-cert
+    RequestHeader unset Proxy-ssl-id
     RequestHeader set X-Forwarded-Proto "https"
     RequestHeader set X-Forwarded-Port  "443"
 </VirtualHost>
