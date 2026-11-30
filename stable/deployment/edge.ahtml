@@ -553,7 +553,7 @@ This must be combined with the <a href="../config/vhosts.ahtml#virtual-hosts">vi
 </dd>
 <dt class="hdlist1">Restricting endpoints</dt>
 <dd>
-<p>Ensure that only intended endpoints are publicly reachable. The management and monitoring endpoints (port <code>2609</code> by default) must <strong>never</strong> be exposed to the Internet — restrict them to your internal network.</p>
+<p>Ensure that only intended endpoints are publicly reachable. The management and monitoring endpoints (ports <code>4848</code> and <code>2609</code> by default) must <strong>never</strong> be exposed to the Internet — restrict them to your internal network.</p>
 </dd>
 <dt class="hdlist1">Compression and connection handling</dt>
 <dd>
@@ -564,7 +564,7 @@ This must be combined with the <a href="../config/vhosts.ahtml#virtual-hosts">vi
 <div class="sect2">
 <h3 id="forwarded_headers"><a class="link" href="#forwarded_headers">Forwarded headers</a></h3>
 <div class="paragraph">
-<p>When XP is behind a proxy, it must be told about the <strong>original</strong> request so that generated URLs, redirects, and security decisions use the public host and scheme rather than the internal ones. Configure your proxy to forward the standard headers:</p>
+<p>When XP is behind a proxy, it must be told about the <strong>original</strong> request so that generated URLs, redirects, and security decisions use the public host and scheme rather than the internal ones. Configure your proxy to send the standard headers:</p>
 </div>
 <div class="listingblock">
 <div class="content">
@@ -578,7 +578,162 @@ X-Forwarded-Port   # original port</code></pre>
 <p>Without these, XP may generate <code>http://</code> links, incorrect host names, or apply the wrong virtual host.</p>
 </div>
 <div class="paragraph">
-<p>XP processes these headers through Jetty&#8217;s built-in <code>ForwardedRequestCustomizer</code>, which is always enabled — there is no XP-side configuration to set up, you only need to ensure your proxy sends the headers. As an alternative to the <code>X-Forwarded-*</code> set, the standardized <a href="https://datatracker.ietf.org/doc/html/rfc7239">RFC 7239</a> <code>Forwarded</code> header is also supported.</p>
+<p>XP processes these headers through Jetty&#8217;s built-in <code>ForwardedRequestCustomizer</code>, which is always enabled — there is no XP-side configuration to set up. As an alternative to the <code>X-Forwarded-*</code> set, the standardized <a href="https://datatracker.ietf.org/doc/html/rfc7239">RFC 7239</a> <code>Forwarded</code> header is also supported.</p>
+</div>
+<div class="admonitionblock warning">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-warning" title="Warning"></i>
+</td>
+<td class="content">
+XP does not verify the origin of forwarded headers. They are applied to every request, on all ports, regardless of the sender. The reverse proxy must overwrite or remove them on every request it forwards. If client-supplied values reach XP, the client determines the host, scheme, port and client address used for the request, and with them the <a href="../config/vhosts.ahtml#virtual-hosts">virtual host</a> mapping that serves it.
+</td>
+</tr>
+</table>
+</div>
+<div class="sect3">
+<h4 id="forwarded-header-processing"><a class="link" href="#forwarded-header-processing">Header processing</a></h4>
+<div class="paragraph">
+<p>XP evaluates the following request headers:</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 22.2222%;">
+<col style="width: 22.2222%;">
+<col style="width: 55.5556%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Header</th>
+<th class="tableblock halign-left valign-top">Sets</th>
+<th class="tableblock halign-left valign-top">Evaluation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>Forwarded</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Host, scheme, client address</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The <code>host</code>, <code>proto</code> and <code>for</code> parameters are evaluated independently. For each, the first occurrence in the header is used and takes precedence over the corresponding <code>X-Forwarded-*</code> header. A parameter that is not present is taken from the other headers.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>X-Forwarded-Host</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Host, port</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">First value of a comma-separated list. A port in the value takes precedence over <code>X-Forwarded-Port</code>.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>X-Forwarded-Proto</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Scheme</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">First value of a comma-separated list.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>X-Forwarded-Port</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Port</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">First value of a comma-separated list.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>X-Forwarded-For</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Client address</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">First value of a comma-separated list. Returned as <code>request.remoteAddress</code>.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>X-Forwarded-Server</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Host</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Used only if no other header sets the host.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>X-Proxied-Https</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Scheme, port, secure flag</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>on</code> or <code>true</code> selects <code>https</code> and port <code>443</code>, <code>off</code> or <code>false</code> selects <code>http</code> and port <code>80</code>, where no other header sets the scheme or the port. The value also marks the request as secure or not secure, independently of the other headers. Any other value is rejected with status <code>400</code>.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>Proxy-auth-cert</code>, <code>Proxy-ssl-id</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Secure flag</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Read as the TLS cipher suite and TLS session ID of the original connection. If present, the request is marked as secure.</p></td>
+</tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>Because the first value of a list is used, a value appended by the proxy does not override a value supplied by the client.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="proxy-requirements"><a class="link" href="#proxy-requirements">Proxy requirements</a></h4>
+<div class="paragraph">
+<p>The reverse proxy closest to XP must:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Set <code>X-Forwarded-Host</code>, <code>X-Forwarded-Proto</code> and <code>X-Forwarded-Port</code>, overwriting any values supplied by the client. The host must not carry a port supplied by the client.</p>
+</li>
+<li>
+<p>Set <code>X-Forwarded-For</code> to a single value: the client address as determined by the proxy.</p>
+</li>
+<li>
+<p>Remove <code>Forwarded</code> and <code>X-Forwarded-Server</code> from incoming requests. Alternatively, set <code>Forwarded</code> and remove all <code>X-Forwarded-*</code> headers.</p>
+</li>
+<li>
+<p>Remove <code>X-Proxied-Https</code>, <code>Proxy-auth-cert</code> and <code>Proxy-ssl-id</code> from incoming requests in either case.</p>
+</li>
+<li>
+<p>Forward requests only for the host names it is configured to serve, and reject requests for other host names in a default server.</p>
+</li>
+</ul>
+</div>
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+With default settings, Apache <code>mod_proxy_http</code> and the Nginx variable <code>$proxy_add_x_forwarded_for</code> append to client-supplied values, and neither server removes the <code>Forwarded</code> header. Apache <code>mod_proxy_http</code> also passes on a port from the <code>Host</code> header. The examples in <a href="#minimal_single-node_setup">Minimal single-node setup</a> include the required directives.
+</td>
+</tr>
+</table>
+</div>
+<div class="paragraph">
+<p>In addition, restrict access to the XP web port to the reverse proxy. If the proxy runs on the same host, bind the port to the loopback address (<code>http.web.host</code> in the <a href="../config/system.ahtml#jetty">Jetty configuration</a>). Otherwise, use a firewall or network rule that admits only the proxy; binding to an internal interface does not prevent other hosts on that network from connecting. Do not route the management (<code>4848</code>) and monitoring (<code>2609</code>) ports through the proxy; forwarded headers are processed on these ports as well.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="client-address"><a class="link" href="#client-address">Client address</a></h4>
+<div class="paragraph">
+<p><code>request.remoteAddress</code> returns the first value of <code>X-Forwarded-For</code>. When the proxy sets a single value as required above, XP reports the same client address as the proxy access log.</p>
+</div>
+<div class="paragraph">
+<p>If a CDN or load balancer is placed in front of the reverse proxy, the address connecting to the proxy is that of the CDN or load balancer. Configure the proxy to resolve the client address from the <code>X-Forwarded-For</code> values added by that layer, and restrict this to the addresses of the layer. The proxy then sends the resolved address to XP.</p>
+</div>
+<div class="listingblock">
+<div class="title">Nginx (ngx_http_realip_module), in the <code>http {}</code> or <code>server {}</code> context</div>
+<div class="content">
+<pre class="highlight"><code class="language-nginx" data-lang="nginx"># Addresses of the CDN or load balancer
+set_real_ip_from  203.0.113.0/24;
+real_ip_header    X-Forwarded-For;
+real_ip_recursive on;</code></pre>
+</div>
+</div>
+<div class="listingblock">
+<div class="title">Apache HTTP Server (mod_remoteip), in the server configuration</div>
+<div class="content">
+<pre class="highlight"><code class="language-apache" data-lang="apache"># Addresses of the CDN or load balancer
+RemoteIPTrustedProxy 203.0.113.0/24
+RemoteIPHeader X-Forwarded-For</code></pre>
+</div>
+</div>
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+The client address is intended for logging and statistics. Do not use it as the only means of access control, in particular when it is reported by infrastructure shared with other parties, such as a CDN.
+</td>
+</tr>
+</table>
+</div>
 </div>
 </div>
 <div class="sect2">
@@ -590,7 +745,7 @@ X-Forwarded-Port   # original port</code></pre>
 <div class="sect2">
 <h3 id="minimal_single_node_setup"><a class="link" href="#minimal_single_node_setup">Minimal single-node setup</a></h3>
 <div class="paragraph">
-<p>For a single XP node, a minimal reverse proxy only needs to terminate TLS and forward requests to the XP web endpoint with the forwarded headers set. The examples below proxy <code><a href="https://www.example.com" class="bare">https://www.example.com</a></code> to an XP node listening on <code>127.0.0.1:8080</code> and redirect HTTP to HTTPS.</p>
+<p>For a single XP node, a minimal reverse proxy only needs to terminate TLS and forward requests to the XP web endpoint with the forwarded headers set as described in <a href="#proxy-requirements">Proxy requirements</a>. The examples below proxy <code><a href="https://www.example.com" class="bare">https://www.example.com</a></code> to an XP node listening on <code>127.0.0.1:8080</code> and redirect HTTP to HTTPS.</p>
 </div>
 <div class="admonitionblock important">
 <table>
@@ -625,6 +780,13 @@ map $http_upgrade $connection_upgrade {
     ''      close;
 }
 
+# Default server: rejects requests for host names not configured below
+server {
+    listen 443 ssl default_server;
+    ssl_reject_handshake on;
+    return 444;
+}
+
 server {
     listen 443 ssl;
     server_name www.example.com;
@@ -634,11 +796,18 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:8080;
-        proxy_set_header Host              $host;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Host  $host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Port  $server_port;
+        proxy_set_header Host               $host;
+
+        # Overwrite forwarded headers and remove those not set by this proxy
+        proxy_set_header X-Forwarded-For    $remote_addr;
+        proxy_set_header X-Forwarded-Host   $host;
+        proxy_set_header X-Forwarded-Proto  $scheme;
+        proxy_set_header X-Forwarded-Port   $server_port;
+        proxy_set_header Forwarded          "";
+        proxy_set_header X-Forwarded-Server "";
+        proxy_set_header X-Proxied-Https    "";
+        proxy_set_header Proxy-auth-cert    "";
+        proxy_set_header Proxy-ssl-id       "";
 
         # WebSocket support (Content Studio, live edit, lib-websocket)
         proxy_http_version 1.1;
@@ -658,7 +827,20 @@ server {
 <div class="listingblock">
 <div class="title">Apache HTTP Server (mod_proxy, mod_ssl, mod_headers)</div>
 <div class="content">
-<pre class="highlight"><code class="language-apache" data-lang="apache">&lt;VirtualHost *:443&gt;
+<pre class="highlight"><code class="language-apache" data-lang="apache"># Default virtual host: rejects requests for host names not served by another virtual host
+&lt;VirtualHost *:443&gt;
+    ServerName default.invalid
+
+    SSLEngine on
+    SSLCertificateFile    /etc/ssl/example.crt
+    SSLCertificateKeyFile /etc/ssl/example.key
+
+    &lt;Location "/"&gt;
+        Require all denied
+    &lt;/Location&gt;
+&lt;/VirtualHost&gt;
+
+&lt;VirtualHost *:443&gt;
     ServerName www.example.com
 
     SSLEngine on
@@ -666,11 +848,20 @@ server {
     SSLCertificateKeyFile /etc/ssl/example.key
 
     ProxyPreserveHost On
-    # upgrade=websocket requires Apache 2.4.47 or later
     ProxyPass        / http://127.0.0.1:8080/ upgrade=websocket
     ProxyPassReverse / http://127.0.0.1:8080/
 
-    # mod_proxy_http sets X-Forwarded-For and X-Forwarded-Host automatically
+    # Pass the configured host name to XP
+    RequestHeader set Host "www.example.com"
+
+    # Remove client-supplied forwarded headers
+    RequestHeader unset Forwarded
+    RequestHeader unset X-Forwarded-For
+    RequestHeader unset X-Forwarded-Host
+    RequestHeader unset X-Forwarded-Server
+    RequestHeader unset X-Proxied-Https
+    RequestHeader unset Proxy-auth-cert
+    RequestHeader unset Proxy-ssl-id
     RequestHeader set X-Forwarded-Proto "https"
     RequestHeader set X-Forwarded-Port  "443"
 &lt;/VirtualHost&gt;
@@ -832,7 +1023,7 @@ Tune the rule set to your application. Overly aggressive rules can block legitim
 </div>
 <div id="footer">
 <div id="footer-text">
-Last updated 2026-11-30 09:45:41 UTC
+Last updated 2026-11-30 09:48:42 UTC
 </div>
 </div>
 </body>
